@@ -13,7 +13,7 @@ Thanks for helping. civ2api talks to a running `CIV2.EXE`, so a few rules keep i
 python -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-On Windows you can run `run_tests.bat` (writes `logs\tests.txt`). CI runs the same command on Linux and Windows for every push and pull request.
+On Windows you can run `run_tests.bat` (writes `logs\tests.txt`). CI runs the same command on Linux and Windows (Python 3.12, plus 3.8 on Windows) for every push and pull request.
 
 New code that decodes memory should come with an offline test that builds a fake memory image (see `tests/test_offline.py`).
 
