@@ -248,6 +248,7 @@ class Civ2:
                 "shields": _i16(raw, o + M.C_SHIELDS), "producing": producing,
                 "disorder": bool(attr & 0x1), "wltkd": bool(attr & 0x2),
                 "coastal": bool(attr & 0x80),
+                "known_to_mask": raw[o + M.C_KNOWN_TO],
                 "food_surplus_raw": raw[o + M.C_TOTAL_FOOD],
                 "shield_total": raw[o + M.C_TOTAL_SHIELD],
                 "happy": raw[o + M.C_HAPPY], "unhappy": raw[o + M.C_UNHAPPY],
@@ -279,6 +280,7 @@ class Civ2:
                 "researching": self.rules.advance_name(res), "beakers": _u16(raw, o + M.CV_BEAKERS),
                 "techs": raw[o + M.CV_TECHS],
                 "tax_rate": raw[o + M.CV_TAX_RATE], "science_rate": raw[o + M.CV_SCIENCE_RATE],
+                "treaties": [_u32(raw, o + M.CV_TREATIES + 4 * k) for k in range(M.CIVS_MAX)],
             })
         return out
 
@@ -414,6 +416,16 @@ class Civ2:
 
     def map_seed(self) -> int:
         return self.p.u16(M.MAP_HEADER + M.MH_SEED)
+
+    def read_known(self, civ: int) -> bytes | None:
+        """The civ's remembered terrain improvements (same bit meaning as TerrainFeatures),
+        one byte per tile; None if the game has no layer for that civ."""
+        if not 0 <= civ < M.CIVS_MAX:
+            return None
+        ptr = self.p.u32(M.MAP_CIV_DATA + 4 * civ)
+        if not ptr:
+            return None
+        return self.p.read(ptr, self.map_size()["area"])
 
     def huts(self) -> list[dict]:
         """All tiles that still hold a goody hut (village)."""

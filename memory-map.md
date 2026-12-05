@@ -1,7 +1,7 @@
 # Civ2 MGE 5.4.0f — memory map (civ2api)
 
 > This file is the source of truth for the memory addresses used by the agent API. The origin of each address (file:line) is given in the tables below.
-> Status: **SRC** = confirmed in Civ2UIA source · **SAV** = cross-checked against the Civ2-clone SAV reader · **RUN** = verified on a running game · **?** = awaiting runtime check.
+> Status: **SRC** = confirmed in Civ2UIA source · **SAV** = cross-checked against the Civ2-clone SAV reader · **EXE** = found by disassembling CIV2.EXE · **RUN** = verified on a running game · **?** = awaiting runtime check.
 
 ## Verification log
 
@@ -194,7 +194,7 @@ Placeholder names `byte_656101` (+0x11) and `word_65610E` (+0x1E) match the base
 | 0x09 | 1 | i8 | **Size** | |
 | 0x0A | 1 | u8 | Founder | |
 | 0x0B | 1 | u8 | TurnsCaptured | |
-| 0x0C | 1 | u8 | KnownTo | Civ bitmask |
+| 0x0C | 1 | u8 | KnownTo | Civ bitmask (used by `--fair-play`) |
 | 0x0D | 8 | i8[8] | RevealedSize | Size as last seen by each civ |
 | 0x15 | 1 | u8 | (unknown) | |
 | 0x16 | 4 | u32 | Specialists | 2 bits each: 1 entertainer, 2 taxman, 3 scientist |
@@ -409,6 +409,24 @@ The MGE SAV mirrors memory one-to-one for the records below (same sizes: unit 32
 - Treat it as approximate. Feed it `Game+0x12` (`turnNumberForGameYear`), not `Game.Turn`, and check it against the sidebar.
 
 ---
+
+## (b2) Random number generators — found by disassembling CIV2.EXE (status: **EXE**, not yet checked on a running game)
+
+Found by static analysis of the 2,489,344-byte `CIV2.EXE` (capstone). Neither address appears in Civ2UIA.
+
+| What | Address | Notes |
+|---|---|---|
+| `srand(seed)` | 0x005F2260 | Stores `seed` into `holdrand`. Called at 0x005DBC03 with `time(NULL)` (0x005F7320, GetLocalTime/GetSystemTime; startup) and at 0x0041B571 with a value derived from GetTickCount (`0x00403B2F` → 0x005D41E0) |
+| `rand()` | 0x005F2280 | Microsoft C runtime LCG: `holdrand = holdrand * 214013 + 2531011; return (holdrand >> 16) & 0x7FFF`. **208 call sites** |
+| **`holdrand`** | **0x00639E50** | u32 state of `rand()` |
+| Goody huts use `rand()` | 0x0058F040 (function) | First roll `rand() % 5` at 0x0058F0C6; if the entering civ is human (`Game.HumanPlayers`, 0x655B0B) a second roll `rand() % 3` at 0x0058F0EF; 15 `rand()` calls in the function. The function loads GAME.TXT sections SURPRISENOMADS (0x0058F53F), SURPRISESCROLLS (0x0058F639), SURPRISEMERCS (0x0058FBB6) |
+| Second generator state | 0x00635094 | u32, Numerical Recipes LCG: `s = s * 1664525 + 1013904223`; uniform double = `s / 0xFFFFFFFF` (0x0059A733) |
+| `randint(lo, hi)` (2nd generator) | 0x0059A791 | via thunk 0x004026CB; **56 call sites** |
+| Seed swap (2nd generator) | 0x0059A6F0 | via thunk 0x00401DD4; sets the state and returns the old one. Called at 0x0041B57F (same tick seed as `srand`) and at 0x00455388 with `city.X + city.Y + MapHeader.Seed`, i.e. deterministic per-city sequences |
+
+Consequences:
+- `holdrand` is not part of the saved records, so loading a .SAV does **not** restore it. This matches what the village hunt saw: retries after a load give different outcomes.
+- Since `rand()` is a plain LCG, the next outcomes are predictable from `holdrand` as long as nothing else calls `rand()` in between (animations or AI code might). To verify on a running game: read `holdrand` just before stepping onto a village, simulate `rand() % 5`, and compare with the outcome.
 
 ## (c) UNKNOWN / needs runtime verification
 

@@ -64,6 +64,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import win32
+from . import fairplay
 from .session import COMMANDS, DIRECTIONS, Session
 from .state import Civ2
 from .tasks import TaskRunner
@@ -81,6 +82,7 @@ GOV_PLAN_PATH = os.path.join(os.path.dirname(HERE), "logs", "government_plan.jso
 # only. They are off unless the server is started with --dev, and even then they only accept
 # windows that belong to the attached civ2.exe.
 DEV = False
+FAIR = False      # --fair-play: see civ2api/fairplay.py
 
 
 def _dev_off():
@@ -97,8 +99,9 @@ def _civ2_hwnd(s, body) -> int:
 class Hub:
     """Owns the Session; attaches on demand and re-attaches after the game restarts."""
 
-    def __init__(self, pid=None, rules=None, key_method="post", poll=0.25):
+    def __init__(self, pid=None, rules=None, key_method="post", poll=0.25, fair=False):
         self.pid, self.rules, self.key_method, self.poll = pid, rules, key_method, poll
+        self.fair = fair
         self.session: Session | None = None
         self.runner: TaskRunner | None = None
         self.hunts: list[HutHunt] = []
@@ -120,7 +123,7 @@ class Hub:
                         self.runner.stop()
                     self.session = self.runner = None
             game = Civ2.attach(self.pid, self.rules)
-            s = Session(game, self.poll, self.key_method)
+            s = Session(game, self.poll, self.key_method, fair=self.fair)
             s.start_polling()
             self.session = s
             self.production = None
@@ -196,6 +199,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(CONSOLE, "text/html; charset=utf-8")
         if u.path.startswith("/dev/") and not DEV:
             return self._send(_dev_off(), 403)
+        if FAIR and not fairplay.allowed("GET", u.path):
+            return self._send({"error": f"{u.path} is not available in --fair-play mode"}, 403)
         try:
             s = HUB.get()
         except Exception as e:
@@ -207,6 +212,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "units_base": hex(s.game.units_base), "key_method": s.key_method,
                                    "move_scaled": s.game.move_scaled, "hp_scaled": s.game.hp_scaled,
                                    "road_mult": s.game.road_mult, "warnings": s.game.warnings,
+                                   "fair_play": FAIR, "dev": DEV,
                                    "commands": COMMANDS, "directions": list(DIRECTIONS),
                                    "console_version": int(os.path.getmtime(CONSOLE))})
             if u.path == "/state":
@@ -230,13 +236,19 @@ class Handler(BaseHTTPRequestHandler):
                     evs = s.log.since(since)
                 return self._send({"last_seq": s.log.last_seq(), "events": evs})
             if u.path == "/tiles":
-                return self._send(s.game.read_tiles(int(q["x"]), int(q["y"]),
-                                                    int(q.get("w", 10)), int(q.get("h", 10))))
+                ts = s.game.read_tiles(int(q["x"]), int(q["y"]), int(q.get("w", 10)), int(q.get("h", 10)))
+                if FAIR:
+                    me = s.state().get("human_civ")
+                    ts = fairplay.filter_tiles(ts, me, s.game.read_known(me) if me is not None else None,
+                                               s.game.map_size()["width2"])
+                return self._send(ts)
             if u.path == "/huts":
                 st = s.state()
                 me = st["human_civ"]
                 au = next((x for x in st["units"] if x["index"] == st["active_unit"]), None)
                 hs = s.game.huts()
+                if FAIR:      # only villages on tiles the human civ has explored
+                    hs = [h for h in hs if me is not None and me >= 0 and h["explored_mask"] & (1 << me)]
                 for h in hs:
                     h["explored_by_me"] = bool(h["explored_mask"] & (1 << me)) if me is not None and me >= 0 else None
                     if au:
@@ -316,6 +328,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path.startswith("/dev/") and not DEV:
             return self._send(_dev_off(), 403)
+        if FAIR and not fairplay.allowed("POST", u.path):
+            return self._send({"error": f"{u.path} is not available in --fair-play mode"}, 403)
         try:
             s = HUB.get()
             body = self._body()
@@ -918,7 +932,7 @@ def _stop_other_servers(port: int):
 
 
 def main(argv=None):
-    global HUB, DEV
+    global HUB, DEV, FAIR
     ap = argparse.ArgumentParser(description="Civ2 MGE agent API + web console")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--pid", type=int)
@@ -926,12 +940,17 @@ def main(argv=None):
     ap.add_argument("--keys", choices=["post", "sendinput"], default="post",
                     help="post = PostMessage (no focus needed); sendinput = real keyboard")
     ap.add_argument("--poll", type=float, default=0.25)
+    ap.add_argument("--fair-play", action="store_true",
+                    help="show only what the human civ knows; refuse memory writes and save/load loops")
     ap.add_argument("--dev", action="store_true",
                     help="enable the /dev/* reverse-engineering endpoints (raw reads, window messages)")
     a = ap.parse_args(argv)
     DEV = a.dev
+    FAIR = a.fair_play
+    if FAIR and DEV:
+        ap.error("--fair-play and --dev cannot be combined")
     _stop_other_servers(a.port)
-    HUB = Hub(a.pid, a.rules, a.keys, a.poll)
+    HUB = Hub(a.pid, a.rules, a.keys, a.poll, fair=FAIR)
     _log("starting pid", os.getpid(), "port", a.port)
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)

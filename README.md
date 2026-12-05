@@ -4,12 +4,12 @@ Lets an AI agent (or you) play *Civilization II: Multiplayer Gold Edition* throu
 
 ![Web console](docs/console.png)
 
-> **Privileged mode — not a fair benchmark.** The agent sees the whole map (no fog of war), and Stage 2 memory writes skip some in-game rules (for example the 50% shield penalty when switching production between a unit and an improvement). If you use civ2api to compare agents, say so, or filter state by `explored_mask` and disable memory writes.
+> **Privileged by default — not a fair benchmark.** By default the agent sees the whole map (no fog of war), and Stage 2 memory writes skip some in-game rules (for example the 50% shield penalty when switching production between a unit and an improvement). To compare agents, start the server with `--fair-play` (see below).
 
 - Stage 2 (`memwrite.py`) can also write a small whitelist of fields — city production, worked tiles/entertainers, tax/science rates — each followed by a read-back check and logged with old/new values. The whitelist is enforced in code: any address outside the city table, the civ table and one game-options dword is refused. Everything else stays read-only.
 
 - Language: Python 3.8+ (ctypes, **stdlib only**). No third-party packages, so no lockfile and zero supply-chain risk.
-- Fog of war: unfiltered (the agent sees everything). Every tile carries an `explored_mask`, so a fair-play mode can be added later.
+- Fog of war: unfiltered by default (the agent sees everything); `--fair-play` filters it.
 - Target build: MGE 5.4.0f (Patch 3), `CIV2.EXE` = 2,489,344 bytes. Any other size is refused at attach time.
 
 ## Layout
@@ -30,6 +30,7 @@ Lets an AI agent (or you) play *Civilization II: Multiplayer Gold Edition* throu
 | `civ2api/citysite.py` | City site finder (21-tile yield score, no overlap) |
 | `civ2api/cityops.py` | City operations through the game's own windows (open city, change production, fix disorder) |
 | `civ2api/memwrite.py` | Stage 2: whitelisted memory writes with read-back |
+| `civ2api/fairplay.py` | `--fair-play` filtering of state, tiles and endpoints |
 | `civ2api/gameio.py`, `civ2api/turnsave.py` | Save/load via Civ2's menu; automatic save at the start/end of every turn |
 | `civ2api/journal.py` | Decision protocol: every agent action with the reason, in `logs/decisions.jsonl` |
 | `civ2api/goals.py` | Player goals (cities, gold, wonder, tech, government, no disorder/starving, villages left) with live progress |
@@ -121,6 +122,23 @@ The Cities tab (122 cities in this game):
 *Screenshots: a live MGE game (Deity, Americans, turn 43–44) while a village-hunt campaign was running.*
 
 When the game isn't running the console shows "Civ2 is not running"; the server reconnects automatically once it starts. To stop the server, end `pythonw.exe` in Task Manager.
+
+## Fair-play mode
+
+```bat
+pythonw -m civ2api.server --fair-play
+```
+
+The API then shows roughly what a human player sees:
+
+- **Units:** your own, plus foreign units your civ can currently see.
+- **Cities:** your own in full; foreign cities only once your civ knows them, and then only name, owner, position and size.
+- **Civs:** your own in full; other civs only after contact, with treasury, government, research and tech count only if you have an embassy.
+- **Tiles:** unexplored tiles come back as `{"x", "y", "explored": false}`. Explored tiles show terrain improvements as your civ remembers them, not the live map. `/huts` lists only villages on explored tiles.
+- **Events** are computed from the filtered state, so they don't leak hidden units.
+- **Endpoints:** only reads (`/health`, `/state`, `/state/units`, `/events`, `/tiles`, `/huts`, `/unit_types`, `/dialogs`) and keystroke actions (`/act`, `/answer_dialog`, `/end_turn`, `/activate`, `/game/save`). Memory writes, village hunts, campaigns, rollback/load, goto tasks (the pathfinder plans over the whole map), job runners and `/dev/*` return 403. `--fair-play` and `--dev` can't be combined.
+
+Limits: the web console's management panels don't work in this mode (their endpoints are refused), and foreign unit visibility is the game's own per-unit mask, read live.
 
 ## Unit tasks (goto, fastest path)
 

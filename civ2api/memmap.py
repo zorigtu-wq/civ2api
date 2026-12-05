@@ -100,6 +100,7 @@ C_BUILDING = 0x39             # i8: >=0 unit type, <0 -> improvement -value
 C_SCIENCE, C_TAX, C_TRADE = 0x4A, 0x4C, 0x4E
 C_TOTAL_FOOD, C_TOTAL_SHIELD = 0x50, 0x51
 C_HAPPY, C_UNHAPPY = 0x52, 0x53
+C_KNOWN_TO = 0x0C             # u8 civ bitmask: civs that know this city
 C_ID = 0x54                   # i32, 0 = empty slot
 
 # ---- TCiv offsets (Civ2Types.pas:1338+)
@@ -112,6 +113,7 @@ CV_TECHS = 0x10               # u8 count
 CV_SCIENCE_RATE = 0x13
 CV_TAX_RATE = 0x14
 CV_GOVERNMENT = 0x15
+CV_TREATIES = 0x20            # u32[8] per other civ: 0x1 contact, 0x80 embassy, 0x2000 war
 GOVERNMENTS = ["Anarchy", "Despotism", "Monarchy", "Communism",
                "Fundamentalism", "Republic", "Democracy"]
 
@@ -172,3 +174,10 @@ DLG_FLAGS = {
 TEXT_LINE_TEXT, TEXT_LINE_NEXT = 0x08, 0x1C
 LIST_ITEM_INDEX, LIST_ITEM_TEXT, LIST_ITEM_NEXT = 0x00, 0x08, 0x10
 BUTTON_CTRL_SIZE, BUTTON_CTRL_HWND = 0x3C, 0x1C
+
+# Random number generators (found by disassembling CIV2.EXE, not yet checked on a running game)
+RNG_HOLDRAND = 0x00639E50    # u32 state of the C runtime rand(): s = s*214013 + 2531011,
+                             # rand() = (s >> 16) & 0x7FFF. srand at 0x5F2260, rand at 0x5F2280
+                             # (208 call sites, incl. goody huts: first roll rand() % 5 at 0x58F0C6)
+RNG2_STATE = 0x00635094      # u32 state of a second LCG (s = s*1664525 + 1013904223);
+                             # randint(lo, hi) at 0x0059A791 (56 call sites)

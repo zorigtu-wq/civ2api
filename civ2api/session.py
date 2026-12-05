@@ -10,6 +10,7 @@ import threading
 import time
 
 from . import events as E
+from . import fairplay
 from . import win32
 from .journal import note as J
 from .state import Civ2
@@ -30,8 +31,9 @@ COMMANDS = {
 
 
 class Session:
-    def __init__(self, game: Civ2, poll_interval: float = 0.25, key_method: str = "post"):
+    def __init__(self, game: Civ2, poll_interval: float = 0.25, key_method: str = "post", fair: bool = False):
         self.game = game
+        self.fair = fair                      # fair-play: state and events show only what the human civ knows
         self.log = E.EventLog()
         self.poll_interval = poll_interval
         self.key_method = key_method          # "post" (no focus needed) or "sendinput"
@@ -54,6 +56,8 @@ class Session:
     def refresh(self) -> list[dict]:
         with self._lock:
             cur = self.game.read_state()
+            if self.fair:
+                cur = fairplay.filter_state(cur)
             evs = E.diff(self._last, cur)
             prev_popup = (self._last or {}).get("popup")
             if cur["popup"] and (not prev_popup or prev_popup["ptr"] != cur["popup"]["ptr"]
