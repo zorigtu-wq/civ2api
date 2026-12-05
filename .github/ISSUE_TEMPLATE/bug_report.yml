@@ -1,0 +1,38 @@
+name: Bug report
+description: Something reads wrong, an action fails, or the server errors
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got. Include the API call or console action.
+    validations:
+      required: true
+  - type: input
+    id: exe
+    attributes:
+      label: CIV2.EXE size in bytes
+      description: civ2api supports only 2,489,344 (MGE 5.4.0f Patch 3). `GET /health` also shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: uia
+    attributes:
+      label: Civ2UIA
+      description: Launched through Civ2UIALauncher.exe? Units limit (bUnitsLimit) and Patch64Bit on or off? Paste the `warnings` from `GET /health`.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Windows and Python version
+      placeholder: Windows 11 x64, Python 3.12.10 (64-bit)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from logs/server.log or logs/bridge.log. Please don't attach .sav files unless asked.
+      render: text

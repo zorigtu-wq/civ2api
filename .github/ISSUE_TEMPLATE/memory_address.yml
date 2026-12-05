@@ -1,0 +1,29 @@
+name: Memory address / structure finding
+description: A new address, a corrected offset, or a runtime verification for memory-map.md
+labels: [documentation]
+body:
+  - type: input
+    id: addr
+    attributes:
+      label: Address / offset and type
+      placeholder: "Game+0x1D (0x655B05), i8"
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: Evidence
+      options:
+        - SRC (Civ2-UI-Additions source, give file:line)
+        - SAV (cross-checked with the SAV layout)
+        - RUN (verified on a running game)
+        - "? (hypothesis)"
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How you found or verified it
+      description: Steps another person can repeat, with the values you observed.
+    validations:
+      required: true
