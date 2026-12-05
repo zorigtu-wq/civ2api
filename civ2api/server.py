@@ -77,6 +77,23 @@ RESEARCH_PLAN_PATH = os.path.join(os.path.dirname(HERE), "logs", "research_plan.
 GOV_PLAN_PATH = os.path.join(os.path.dirname(HERE), "logs", "government_plan.json")
 
 
+# /dev/* endpoints (raw memory reads, raw window messages, clicks) are for reverse engineering
+# only. They are off unless the server is started with --dev, and even then they only accept
+# windows that belong to the attached civ2.exe.
+DEV = False
+
+
+def _dev_off():
+    return {"error": "dev endpoints are disabled; start the server with --dev"}
+
+
+def _civ2_hwnd(s, body) -> int:
+    hwnd = int(body["hwnd"])
+    if win32.window_pid(hwnd) != s.game.p.pid:
+        raise PermissionError(f"hwnd {hwnd:#x} does not belong to civ2.exe (pid {s.game.p.pid})")
+    return hwnd
+
+
 class Hub:
     """Owns the Session; attaches on demand and re-attaches after the game restarts."""
 
@@ -177,6 +194,8 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[-1] for k, v in parse_qs(u.query).items()}
         if u.path in ("/", "/console", "/index.html"):
             return self._send_file(CONSOLE, "text/html; charset=utf-8")
+        if u.path.startswith("/dev/") and not DEV:
+            return self._send(_dev_off(), 403)
         try:
             s = HUB.get()
         except Exception as e:
@@ -295,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
         if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
             return self._send({"error": "forbidden origin"}, 403)
         u = urlparse(self.path)
+        if u.path.startswith("/dev/") and not DEV:
+            return self._send(_dev_off(), 403)
         try:
             s = HUB.get()
             body = self._body()
@@ -321,24 +342,24 @@ class Handler(BaseHTTPRequestHandler):
                     HUB.campaign.cancel()
                 return self._send({"ok": True})
             if u.path == "/dev/click":
-                win32.click_window(int(body["hwnd"]), body.get("x"), body.get("y"))
+                win32.click_window(_civ2_hwnd(s, body), body.get("x"), body.get("y"))
                 return self._send({"ok": True})
             if u.path == "/dev/post":
-                r = win32.user32.PostMessageW(int(body["hwnd"]), int(body["msg"]), int(body.get("wparam", 0)),
+                r = win32.user32.PostMessageW(_civ2_hwnd(s, body), int(body["msg"]), int(body.get("wparam", 0)),
                                               int(body.get("lparam", 0)))
                 return self._send({"ok": bool(r)})
             if u.path == "/dev/send":
-                r = win32.user32.SendMessageW(int(body["hwnd"]), int(body["msg"]), int(body.get("wparam", 0)),
+                r = win32.user32.SendMessageW(_civ2_hwnd(s, body), int(body["msg"]), int(body.get("wparam", 0)),
                                               int(body.get("lparam", 0)))
                 return self._send({"ok": True, "result": r})
             if u.path == "/dev/realclick":
-                win32.real_click(int(body["hwnd"]), body.get("x"), body.get("y"))
+                win32.real_click(_civ2_hwnd(s, body), body.get("x"), body.get("y"))
                 return self._send({"ok": True})
             if u.path == "/dev/key":
-                win32.post_key(int(body["hwnd"]), body["key"])
+                win32.post_key(_civ2_hwnd(s, body), body["key"])
                 return self._send({"ok": True})
             if u.path == "/dev/children":
-                return self._send([w.as_dict() for w in win32.child_windows(int(body["hwnd"]))])
+                return self._send([w.as_dict() for w in win32.child_windows(_civ2_hwnd(s, body))])
             if u.path == "/dev/menu":
                 s.menu(body["label"])
                 return self._send({"ok": True})
@@ -584,6 +605,8 @@ class Handler(BaseHTTPRequestHandler):
                 s.key_method = HUB.key_method = body["method"]
                 return self._send({"key_method": s.key_method})
             return self._send({"error": "not found"}, 404)
+        except PermissionError as e:
+            return self._send({"error": str(e)}, 403)
         except Exception as e:
             return self._send({"error": f"{type(e).__name__}: {e}"}, 500)
 
@@ -895,7 +918,7 @@ def _stop_other_servers(port: int):
 
 
 def main(argv=None):
-    global HUB
+    global HUB, DEV
     ap = argparse.ArgumentParser(description="Civ2 MGE agent API + web console")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--pid", type=int)
@@ -903,7 +926,10 @@ def main(argv=None):
     ap.add_argument("--keys", choices=["post", "sendinput"], default="post",
                     help="post = PostMessage (no focus needed); sendinput = real keyboard")
     ap.add_argument("--poll", type=float, default=0.25)
+    ap.add_argument("--dev", action="store_true",
+                    help="enable the /dev/* reverse-engineering endpoints (raw reads, window messages)")
     a = ap.parse_args(argv)
+    DEV = a.dev
     _stop_other_servers(a.port)
     HUB = Hub(a.pid, a.rules, a.keys, a.poll)
     _log("starting pid", os.getpid(), "port", a.port)

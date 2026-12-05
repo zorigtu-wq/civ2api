@@ -36,6 +36,24 @@ CIV_ADVANCES = 0x58          # u8[13] bitset of known advances (SAV layout, veri
                              # Alphabet/Ceremonial Burial/Code of Laws/Currency/Monarchy bits)
 
 
+# Every address MemWriter may write, checked in _write(): the city table, the civ table and
+# one game-options dword. Anything else (units, map, code, other globals) is refused, so a new
+# write path has to extend this list on purpose.
+WRITABLE = (
+    (M.CITIES, M.CITIES + M.CITIES_MAX * M.CITY_SIZE, "cities"),
+    (M.CIVS, M.CIVS + M.CIVS_MAX * M.CIV_SIZE, "civs"),
+    (M.GAME + 0x02, M.GAME + 0x06, "game options"),
+)
+
+
+def writable(addr: int, size: int) -> str | None:
+    """Name of the whitelisted block that fully contains [addr, addr+size), else None."""
+    for lo, hi, name in WRITABLE:
+        if size > 0 and lo <= addr and addr + size <= hi:
+            return name
+    return None
+
+
 class MemWriter:
     def __init__(self, session):
         self.s = session
@@ -45,6 +63,8 @@ class MemWriter:
 
     # ------------------------------------------------------------------ low level
     def _write(self, addr: int, data: bytes, what: str, why: str, old=None, new=None):
+        if writable(addr, len(data)) is None:
+            raise PermissionError(f"memwrite refused: 0x{addr:08X}+{len(data)} is outside the whitelist ({what})")
         with self._lock:
             self.w.write(addr, data)
             back = self.g.p.read(addr, len(data))

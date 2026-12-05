@@ -1,0 +1,29 @@
+civ2api
+Copyright (c) 2026 zorigtu-wq. Licensed under the MIT License (see LICENSE).
+
+Third-party references
+----------------------
+
+Memory addresses, record layouts and game formulas were derived by reading the following
+open-source projects and public community research, and then checked against a running game:
+
+* Civ2-UI-Additions (FoxAhead), MIT License
+  https://github.com/FoxAhead/Civ2-UI-Additions
+  Source of most memory addresses and structure layouts (see memory-map.md, which cites
+  file:line for each address).
+
+* Civ2-clone (axx0), GPL-3.0
+  https://github.com/axx0/Civ2-clone
+  Used as a reference to cross-check the SAV-file layout against memory. Two short map
+  formulas were taken from Civ2-clone's Tile.cs: the goody-hut pattern
+  (civ2api/state.py: hut_pattern) and the special-resource pattern
+  (civ2api/citysite.py: special_at). Both encode rules of the original game that the
+  Apolyton community documented ("hut pattern" / special-resource threads). They are
+  re-expressed in Python here, a few lines each. If this matters for your use, re-derive
+  them from the Apolyton descriptions.
+
+* Apolyton Civilization Site, community research on the Civ2 SAV format and map patterns
+  https://apolyton.net/
+
+Civilization II is a trademark of its rights holders. This project is not affiliated with
+or endorsed by them, and it ships no game files.

@@ -4,7 +4,9 @@ Lets an AI agent (or you) play *Civilization II: Multiplayer Gold Edition* throu
 
 ![Web console](docs/console.png)
 
-- Stage 2 (`memwrite.py`) can also write a small whitelist of fields — city production, worked tiles/entertainers, tax/science rates — each followed by a read-back check and logged with old/new values. Everything else stays read-only.
+> **Privileged mode — not a fair benchmark.** The agent sees the whole map (no fog of war), and Stage 2 memory writes skip some in-game rules (for example the 50% shield penalty when switching production between a unit and an improvement). If you use civ2api to compare agents, say so, or filter state by `explored_mask` and disable memory writes.
+
+- Stage 2 (`memwrite.py`) can also write a small whitelist of fields — city production, worked tiles/entertainers, tax/science rates — each followed by a read-back check and logged with old/new values. The whitelist is enforced in code: any address outside the city table, the civ table and one game-options dword is refused. Everything else stays read-only.
 
 - Language: Python 3.8+ (ctypes, **stdlib only**). No third-party packages, so no lockfile and zero supply-chain risk.
 - Fog of war: unfiltered (the agent sees everything). Every tile carries an `explored_mask`, so a fair-play mode can be added later.
@@ -92,7 +94,7 @@ python -m civ2api.server
 | POST | `/buy` | Buy the current production of a city |
 | GET/POST | `/saves`, `/rollback` | All saves; roll back to one (stops jobs, loads, restarts the campaign) |
 
-Endpoints under `/dev/*` are low-level debugging helpers.
+Endpoints under `/dev/*` are low-level debugging helpers. They are **off by default**: start the server with `--dev` to enable them, and even then they only accept windows that belong to the attached `civ2.exe`.
 
 Each `act` sends keystrokes, re-reads state until it settles, and returns the events caused by that action.
 
@@ -179,4 +181,8 @@ After updating the code, send `{"op":"restart"}` so the bridge reloads it. To st
 
 ## Disclaimer
 
-Unofficial fan project, not affiliated with or endorsed by the rights holders of Civilization II. No game files are included; you need your own copy of Civ2 MGE 5.4.0f. Memory addresses were derived from the open-source [Civ2-UI-Additions](https://github.com/FoxAhead/Civ2-UI-Additions) and [Civ2-clone](https://github.com/axx0/Civ2-clone) projects — see `memory-map.md`.
+Unofficial fan project, not affiliated with or endorsed by the rights holders of Civilization II. No game files are included; you need your own copy of Civ2 MGE 5.4.0f. Memory addresses were derived from the open-source [Civ2-UI-Additions](https://github.com/FoxAhead/Civ2-UI-Additions) and [Civ2-clone](https://github.com/axx0/Civ2-clone) projects — see `memory-map.md`. Licensing notes for these references are in `NOTICE`.
+
+## Contributing
+
+See `CONTRIBUTING.md`. Offline tests run on any OS: `python -m unittest discover -s tests -p "test_*.py"`.

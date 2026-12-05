@@ -320,6 +320,13 @@ def window_thread(hwnd: int) -> int:
     return user32.GetWindowThreadProcessId(hwnd, None)
 
 
+def window_pid(hwnd: int) -> int:
+    """Process id that owns hwnd (0 if the window does not exist)."""
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value
+
+
 def gui_focus(hwnd_in_thread: int) -> tuple[int, int]:
     """(active, focus) windows of the GUI thread that owns hwnd_in_thread."""
     gti = GUITHREADINFO()
