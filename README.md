@@ -160,6 +160,8 @@ Save/Load: `POST /game/save {"name"}`, `POST /game/load {"name"}`. Sends Civ2 me
 
 **Note:** Civ2 assigns **new IDs** to units on every load (slot index is unchanged). The runner and hunt track units by (slot, type, owner).
 
+**Fast retries (memsnap).** After the one .sav save, the hunt also takes an in-memory snapshot of the game data (`civ2api/memsnap.py`: game record, all 2048 unit slots, cities, civs, map tiles and each civ's known-terrain layer, ~150-230 KB). A failed attempt is undone by writing back only the bytes that changed (10-35 ms on a live game, against ~4 s for a .sav load that also needs the game window in front). The RNG state (`0x00639E50`) is deliberately not restored, so every retry rolls a new outcome. If a restore fails its read-back check, or the unit does not become active again within 6 s, or it does not step onto the village (seen once after a tech result), the hunt falls back to .sav loads for that village. Use it only inside your own turn with no popup open, never across End Turn. Pass `"fast_restore": false` to `/hunt` to disable it.
+
 ## Campaign: until N units with 2+ moves
 
 Start with `POST /campaign {"target":10,"min_moves":2,"max_turns":40}` or from the console's "Campaign" section. Every unit with 2+ moves becomes a "hunter": it heads next to the nearest village not claimed by another hunter and runs the village hunt (save → enter → load) once active. Newly gained units become hunters too. Other units are skipped with "Skip Turn", and when nothing is left "End Player Turn" is sent from the menu. Stops and asks you on popups with choices.

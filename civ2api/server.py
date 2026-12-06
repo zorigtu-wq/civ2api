@@ -346,7 +346,8 @@ class Handler(BaseHTTPRequestHandler):
                 h = HutHunt(s, HUB.runner, SAVES, int(body["unit_id"]), (int(body["x"]), int(body["y"])),
                             min_moves=int(body.get("min_moves", 2)), max_attempts=int(body.get("max_attempts", 20)),
                             then=tuple(then) if then else None, auto_cycle=bool(body.get("auto_cycle", True)),
-                            goal=body.get("goal", "unit"))
+                            goal=body.get("goal", "unit"),
+                            fast_restore=bool(body.get("fast_restore", True)))
                 HUB.hunts.append(h.start())
                 return self._send({"ok": True, "hunt": h.info()})
             if u.path == "/campaign":

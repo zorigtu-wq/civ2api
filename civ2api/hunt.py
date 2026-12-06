@@ -12,6 +12,10 @@ Goody-hut hunt with save/load retries.
 4. success: optionally send the original unit on to `then`; stop
    failure: load the save and try again (up to max_attempts); after the last
    failure the save is loaded once more so the game is back to "before the hut"
+
+Retries restore an in-memory snapshot (memsnap.py, ~10-35 ms on a live game) instead of
+loading the .sav; if a restore fails or the unit does not become active again, the hunt
+falls back to loading the .sav for the rest of that village.
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ import time
 from .journal import note as J
 from . import events as E
 from . import gameio
+from . import memsnap
 from .pathfind import DIRS
 from .session import DIRECTIONS
 
@@ -35,7 +40,7 @@ WANT = {"city": "a city", "tech": "a technology"}
 class HutHunt:
     def __init__(self, session, runner, saves_dir: str, unit_id: int, hut: tuple, min_moves: int = 2,
                  max_attempts: int = 20, then: tuple | None = None, auto_cycle: bool = True,
-                 goal: str = "unit", keep_last: bool = False):
+                 goal: str = "unit", keep_last: bool = False, fast_restore: bool = True):
         self.s, self.r, self.g = session, runner, session.game
         self.saves_dir = saves_dir
         self.id = next(_ids)
@@ -50,6 +55,12 @@ class HutHunt:
         self.attempts = 0
         self.outcomes: list[dict] = []
         self.save_path: str | None = None
+        # Retries restore an in-memory snapshot (milliseconds) instead of loading the .sav
+        # (~4 s and the game must be in front). The .sav stays as the fallback. See memsnap.py.
+        self.fast = fast_restore
+        self.snap: dict | None = None
+        self.last_restore: str | None = None
+        self.restore_ms: list[float] = []
         self.result: dict | None = None
         self.started = time.time()
         self._cancel = threading.Event()
@@ -69,6 +80,8 @@ class HutHunt:
                 "max_attempts": self.max_attempts, "then": list(self.then) if self.then else None,
                 "status": self.status, "message": self.message, "attempts": self.attempts,
                 "save": self.save_path, "result": self.result, "outcomes": self.outcomes[-10:],
+                "restore": {"fast": self.fast, "last": self.last_restore, "count": len(self.restore_ms),
+                            "avg_ms": round(sum(self.restore_ms) / len(self.restore_ms), 1) if self.restore_ms else None},
                 "live": self.status in LIVE}
 
     # ------------------------------------------------------------------ helpers
@@ -141,17 +154,40 @@ class HutHunt:
         u = self._unit(self._state())
         # Civ2 gives units NEW ids when a game is loaded; the slot index is kept
         self.key = (u["index"], u["type"], u["owner"])
+        if self.fast:
+            try:
+                self.snap = memsnap.take(self.g)
+                self._ev("hunt_note", message=f"memsnap: {self.snap['bytes']} B, {self.snap['ms']} ms")
+            except Exception as e:
+                self.snap = None
+                self._ev("hunt_note", message=f"memsnap take failed ({e}); .sav load only")
         self._ev("hunt_saved", path=self.save_path)
         want = WANT.get(self.goal) or f"a unit with {self.min_moves}+ moves"
         J(self.s, "hunt", "save", f"village ({self.hut[0]},{self.hut[1]}) : restore point before entering; "
           f"if {want} does not appear, load this save and retry", save=os.path.basename(self.save_path))
         # ---- attempts
         while not self._cancel.is_set():
-            if not self._ready_next_to_hut(timeout=20):
-                return self._set("failed", "unit not active next to the village after save/load")
+            if not self._ready_next_to_hut(timeout=6 if self.last_restore == "mem" else 20):
+                if self.last_restore == "mem":
+                    self._ev("hunt_note", message="memsnap restore: unit did not become active -> .sav load")
+                    self.fast = False
+                    if not (self._load() and self._ready_next_to_hut(timeout=20)):
+                        return self._set("failed", "unit not active next to the village after save/load")
+                else:
+                    return self._set("failed", "unit not active next to the village after save/load")
             self.attempts += 1
             self._set("trying", f"attempt {self.attempts}/{self.max_attempts}")
             out = self._enter_hut()
+            if self.last_restore == "mem" and out.get("empty"):
+                # Seen live (2026-12-06): after a memsnap restore following a tech result, the unit
+                # sometimes does not step onto the village at all (no popup, no memory change). Root
+                # cause unknown. Don't count it; finish this village with .sav loads.
+                self.attempts -= 1
+                self._ev("hunt_note", message="empty attempt after memsnap restore (unit did not move) -> .sav load")
+                self.fast = False
+                if not self._load():
+                    return
+                continue
             self.outcomes.append(out)
             self._ev("hunt_attempt", attempt=self.attempts, outcome=out)
             got = (", ".join(c["name"] for c in out["cities"]) or ", ".join(
@@ -296,6 +332,7 @@ class HutHunt:
                            "x": x["x"], "y": x["y"], "ok": ut["move_points"] >= need})
         foreign_new = [x for x in st["units"] if x["owner"] != me and x["id"] not in foreign_before]
         u2 = self._unit(st, grace=2.0)
+        moved = u2 is None or (u2["x"], u2["y"]) != (u["x"], u["y"])
         new_cities = [{"name": c["name"], "x": c["x"], "y": c["y"], "size": c["size"]}
                       for c in st["cities"] if c["owner"] == me and (c["x"], c["y"]) not in cities_before]
         if self.goal == "city":
@@ -308,9 +345,26 @@ class HutHunt:
                 "gained": [g for g in gained if g["ok"]], "new_units": gained,
                 "gold": civ["gold"] - gold0, "techs": civ["techs"] - techs0,
                 "barbarians": [{"type": x["type_name"], "x": x["x"], "y": x["y"]} for x in foreign_new],
-                "unit_alive": u2 is not None, "popups": popups}
+                "unit_alive": u2 is not None, "popups": popups,
+                "empty": not moved and not popups and not new and not new_cities and not foreign_new}
 
     def _load(self) -> bool:
+        self.r.enabled = False
+        if self.fast and self.snap is not None:
+            self._set("loading", f"restoring the memory snapshot (attempt {self.attempts})")
+            try:
+                r = memsnap.restore(self.g, self.snap)
+            except Exception as e:
+                r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            if r.get("ok"):
+                self.last_restore = "mem"
+                self.restore_ms.append(r["ms"])
+                self._ev("hunt_note", message=f"memsnap restore {r['ms']} ms, {r['bytes']} B {r['changed']}")
+                self._sleep(0.2)
+                return True
+            self._ev("hunt_note", message=f"memsnap restore failed ({r.get('error')}) -> .sav load")
+            self.fast = False                 # game memory no longer matches the snapshot ids
+        self.last_restore = "file"
         self._set("loading", f"loading the save (attempt {self.attempts})")
         self.r.enabled = False
         res = gameio.load_game(self.s, self.save_path)
